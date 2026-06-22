@@ -1244,7 +1244,6 @@ export class CodeGenerator {
     const pad = ' '.repeat(ind);
 
     const methodName = this.actionMethodName(action);
-    const INDEX_REQUIRED = new Set(['removeItem', 'toggleItemField']);
 
     switch (action.type) {
       case 'navigate': {

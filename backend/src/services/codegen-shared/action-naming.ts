@@ -3,9 +3,12 @@
 import type { WidgetNode } from '../../models/appstate';
 import type { Action } from '../../models/appstate';
 import type { Screen, StateVariable } from '../../models/appstate';
+import { INDEX_REQUIRED_TYPES } from './action-descriptors';
 
-// L962 — actions that require an `index` parameter in the handler signature.
-export const INDEX_REQUIRED = new Set(['removeItem', 'toggleItemField']);
+// Actions that require an `index` parameter in the handler signature. Derived
+// from the action descriptors (E5) — the single source, replacing the literal
+// set that was duplicated here and in code-generator.
+export const INDEX_REQUIRED = INDEX_REQUIRED_TYPES;
 
 // L420-425 — method name key (valueFrom intentionally excluded from the name).
 export function actionMethodName(a: Action): string {
