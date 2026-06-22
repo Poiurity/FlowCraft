@@ -1,0 +1,105 @@
+// E2 — declarative composition slots. A registry widget can now wrap children
+// via def.slots, so child composition no longer forces a widget to be hardcoded.
+// Substring-level assertions (CI-safe); the generated Dart is also spot-checked
+// with a real `dart analyze` out-of-band when output shape changes.
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { StaticValidator } from '../services/verification/static-validator';
+import { CodeGenerator } from '../services/code-generator';
+import { widgetRegistry } from '../services/widget-registry/registry-manager';
+import type { AppState } from '../models/appstate';
+import type { VerifyContext, RegistrySnapshot } from '../services/verification/types';
+import type { WidgetDefinition } from '../services/widget-registry/types';
+
+function snapWith(def: WidgetDefinition): RegistrySnapshot {
+  const base = widgetRegistry.cloneDefinitions();
+  const extra = new Map<string, WidgetDefinition>([[def.name, def]]);
+  return {
+    values(): IterableIterator<WidgetDefinition> {
+      return (function* () { yield* base.values(); yield* extra.values(); })();
+    },
+    hasWidget(t: string): boolean { return t === def.name || base.hasWidget(t); },
+    getDefinition(t: string): WidgetDefinition | null { return extra.get(t) ?? base.getDefinition(t); },
+    hardcodedWidgets: base.hardcodedWidgets,
+    registryVersion: base.registryVersion + '-' + def.name,
+  };
+}
+
+function appWith(body: any, vars: any[] = []): AppState {
+  return {
+    appName: 'Slots',
+    theme: { primaryColor: '#2196F3', brightness: 'light' },
+    navigation: { type: 'stack', initialRoute: '/' },
+    screens: [{ id: 'home', name: 'Home', route: '/', body, screenState: { variables: vars } }],
+  } as AppState;
+}
+
+const wrapDef: WidgetDefinition = {
+  name: 'wrap', dartWidget: 'Wrap', category: 'layout',
+  props: [{ name: 'spacing', dartParam: 'spacing', type: 'number', optional: true }],
+  slots: [{ name: 'children', dartParam: 'children', kind: 'list' }],
+};
+
+const badgeDef: WidgetDefinition = {
+  name: 'badge', dartWidget: 'Badge', category: 'display',
+  props: [{ name: 'label', dartParam: 'label', type: 'string', optional: true }],
+  slots: [{ name: 'child', dartParam: 'child', kind: 'single' }],
+};
+
+describe('codegen: list slot composes node.children', () => {
+  test('Wrap renders children array with both nodes', () => {
+    const snap = snapWith(wrapDef);
+    const code = new CodeGenerator().generate(appWith({
+      type: 'wrap', props: { spacing: 8 },
+      children: [
+        { type: 'text', props: { content: 'A' } },
+        { type: 'text', props: { content: 'B' } },
+      ],
+    }), snap);
+    assert.ok(code.includes('Wrap('), 'emits Wrap');
+    assert.ok(code.includes('spacing: 8'), 'emits scalar prop');
+    assert.ok(/children:\s*\[/.test(code), 'emits children list');
+    assert.ok(code.includes("'A'") && code.includes("'B'"), 'composes both child Texts');
+  });
+});
+
+describe('codegen: single slot composes a child', () => {
+  test('Badge renders child from props.child', () => {
+    const snap = snapWith(badgeDef);
+    const code = new CodeGenerator().generate(appWith({
+      type: 'badge', props: { label: '9', child: { type: 'text', props: { content: 'inbox' } } },
+    }), snap);
+    assert.ok(code.includes('Badge('), 'emits Badge');
+    assert.ok(code.includes("label: '9'"), 'emits scalar prop');
+    assert.ok(/child:\s*Text\(/.test(code), 'composes child widget under child:');
+    assert.ok(code.includes("'inbox'"), 'child text content present');
+  });
+
+  test('Badge falls back to children[0] when props.child absent', () => {
+    const snap = snapWith(badgeDef);
+    const code = new CodeGenerator().generate(appWith({
+      type: 'badge', props: { label: '1' },
+      children: [{ type: 'text', props: { content: 'fallback' } }],
+    }), snap);
+    assert.ok(/child:\s*Text\(/.test(code));
+    assert.ok(code.includes("'fallback'"));
+  });
+});
+
+describe('validator: slot children are walked (C1 fires inside a slot)', () => {
+  const validator = new StaticValidator();
+  function ctx(def: WidgetDefinition): VerifyContext {
+    const snap = snapWith(def);
+    return { registryVersion: snap.registryVersion, registrySnapshot: snap, source: 'live', requestId: 'slots', attempt: 0 };
+  }
+
+  test('undeclared binding inside a slot child still fires C1', async () => {
+    const state = appWith({
+      type: 'wrap', props: {},
+      children: [{ type: 'text', props: { content: '{{missing}}' } }],
+    });
+    const result = await validator.verify(state, '', ctx(wrapDef));
+    assert.ok(result.errors.some(e => e.code === 'C1'), 'validator must recurse into slot children');
+  });
+});

@@ -10,6 +10,11 @@ import { collectScreenActions } from './codegen-shared/action-naming.js';
 import { resolveComputed, resolveVisibleWhen } from './codegen-shared/expr.js';
 import { descriptorFor, type DescriptorLookup } from './codegen-shared/widget-descriptors.js';
 
+/** A value is a renderable child node if it carries a string `type`. */
+function isWidgetNode(v: any): v is WidgetNode {
+  return !!v && typeof v === 'object' && typeof v.type === 'string';
+}
+
 /**
  * Deterministic Flutter code generator.
  * Given the same AppState, always produces the same Dart code.
@@ -581,7 +586,7 @@ export class CodeGenerator {
 
     if (descriptor.emit === 'template') {
       const def = snap.getDefinition(node.type);
-      if (def) return this.renderFromDefinition(def, node, indent);
+      if (def) return this.renderFromDefinition(def, node, state, indent);
       return `${pad}const SizedBox.shrink()`;
     }
 
@@ -617,8 +622,9 @@ export class CodeGenerator {
 
   // ── Generic renderer for registry-defined widgets ──
 
-  private renderFromDefinition(def: WidgetDefinition, node: WidgetNode, indent: number): string {
+  private renderFromDefinition(def: WidgetDefinition, node: WidgetNode, state: AppState, indent: number): string {
     const pad = ' '.repeat(indent);
+    const cp = ' '.repeat(indent + 2);
     const parts: string[] = [];
 
     // State binding (e.g., Slider value/onChanged)
@@ -645,6 +651,25 @@ export class CodeGenerator {
       }
     }
 
+    // E2 — composition slots: a declarative widget can now wrap children.
+    for (const slot of def.slots ?? []) {
+      const fromProp = node.props?.[slot.name];
+      if (slot.kind === 'single') {
+        const child = isWidgetNode(fromProp) ? fromProp : node.children?.[0];
+        if (child) {
+          parts.push(`${slot.dartParam}: ${this.widget(child, state, indent + 2).trim()}`);
+        }
+      } else {
+        const list: WidgetNode[] = Array.isArray(fromProp)
+          ? fromProp.filter(isWidgetNode)
+          : (slot.name === 'children' ? (node.children ?? []) : []);
+        if (list.length > 0) {
+          const kids = list.map(c => this.widget(c, state, indent + 4)).join(',\n');
+          parts.push(`${slot.dartParam}: [\n${kids},\n${cp}]`);
+        }
+      }
+    }
+
     if (parts.length === 0) {
       return `${pad}${def.dartWidget}()`;
     }
@@ -653,7 +678,6 @@ export class CodeGenerator {
       return `${pad}${def.dartWidget}(${parts.join(', ')})`;
     }
 
-    const cp = ' '.repeat(indent + 2);
     return `${pad}${def.dartWidget}(\n${cp}${parts.join(`,\n${cp}`)},\n${pad})`;
   }
 

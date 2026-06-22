@@ -170,13 +170,16 @@ export function descriptorFromRegistry(def: WidgetDefinition): WidgetDescriptor 
   const boundTypes = def.stateBinding?.stateType
     ? [def.stateBinding.stateType as StateVarType]
     : [];
+  // E2: registry defs may now declare composition slots; lift them so both the
+  // validator (child recursion) and codegen (child emission) see the same shape.
+  const slots: SlotDef[] = (def.slots ?? []).map(s => ({ name: s.name, kind: s.kind }));
   return {
     name: def.name,
     kind: 'registry',
     category: def.category,
     dartWidget: def.dartWidget,
     emit: 'template',
-    slots: NO_SLOTS, // registry format has no composition slots today (the E0 gap E2 closes)
+    slots,
     binding: binding(DEFAULT_TEXT, boundTypes),
     events: [],
   };
