@@ -2,7 +2,7 @@
 
 **Natural language → working Flutter app, verified and self-healing.**
 
-Describe an app in plain text. FlowCraft turns it into a structured app model, generates Flutter code deterministically, verifies the output against 20 error categories, and automatically repairs errors before they reach the user — up to twice per request. The whole pipeline streams to the UI live, so you can watch each agent reason and act.
+Describe an app in plain text. FlowCraft turns it into a structured app model, generates Flutter code deterministically, verifies the output against 21 structural error categories, and automatically repairs errors before they reach the user — up to twice per request. The whole pipeline streams to the UI live, so you can watch each agent reason and act.
 
 ---
 
@@ -36,7 +36,7 @@ User prompt  ──────────────────────�
          └──────┬───────┘
                 ▼
          ┌──────────────┐
-         │    Verify    │  StaticValidator (Layer A, C1–C20)
+         │    Verify    │  StaticValidator (Layer A, C1–C21)
          └──────┬───────┘   + optional RemoteAnalyzer (Layer B, real dart analyze)
           ok?  / \  errors?
               /   \
@@ -56,7 +56,9 @@ analyzer as a backstop.
 
 1. **AI agents never write Flutter code directly.** They only produce `AppState` — a typed JSON model describing screens, widgets, navigation, state, and actions. The `CodeGenerator` turns AppState into `main.dart` deterministically, so the output is predictable and verifiable. Raw-code generation drifts and breaks across calls; a shared structured state keeps every agent's output validatable and composable.
 
-2. **Every generated app is verified before delivery.** The closed-loop pipeline catches errors that would not compile or would misbehave (undeclared/mis-typed bindings, illegal widget nesting, dangling navigation, reserved identifiers, …) and attempts automatic repair. A `CriticAgent` then scores intent fidelity and can trigger one regeneration if core features are missing. Output isn't just plausible — it's guaranteed to compile.
+2. **Every generated app is verified before delivery.** The closed-loop pipeline catches the structural error classes that a model of the AppState can decide — undeclared/mis-typed bindings, illegal widget nesting, dangling navigation, unknown widgets, reserved identifiers, … (C1–C21) — and attempts automatic repair, degrading to the most-compilable candidate when it can't fix everything. A `CriticAgent` then scores intent fidelity and can trigger one regeneration if core features are missing.
+
+   **What "verified" guarantees, precisely.** The `StaticValidator` (Layer A) is pure TypeScript, so it guarantees freedom from the error classes it *models* — not full compilation. Errors that only a real compiler can decide (a nonexistent Flutter widget, a constructor-signature mismatch, a Dart type error, a hallucinated prop on a registry widget) are closed by the optional `RemoteAnalyzer` (Layer B, a real `dart analyze`), which activates when `DART_SERVICES_URL` is set. **With Layer B live, the guarantee is end-to-end compilation; with Layer A alone it is the strongest guarantee a pure static model can make** — and the loop never ships a Layer-A-invalid state silently (it degrades and flags `finalState`).
 
 ---
 
@@ -159,8 +161,11 @@ Layer B (`RemoteAnalyzer`) activates automatically when `DART_SERVICES_URL` is s
 ## Verification Error Codes
 
 `StaticValidator` (Layer A) is the shared source of truth for what is renderable. Codegen and the
-validator import the same manifests (bindable props, hardcoded widget set, nav resolver) so the two
-layers cannot drift.
+validator dispatch through the **same widget descriptor** (`descriptorFor()` — see
+[Extending the widget set](#extending-the-widget-set)), which decides a widget's renderability,
+bindable props, `boundTo` types, and the imperative-vs-declarative emit path. A single property test
+pins *LLM vocabulary == descriptor set == codegen-renderable == validator-accepted*, so the two
+layers structurally cannot drift about a widget.
 
 | Code | Category | Description |
 |------|----------|-------------|
@@ -186,7 +191,13 @@ layers cannot drift.
 | `C18` | Visibility | `visibleWhen` predicate is invalid (undeclared var, or op incompatible with the var's type) |
 | `C19` | Forms | `textField` validators config is invalid (unknown rule, or `minLength` without a numeric value) |
 | `C20` | Forms | `dropdown`/`radioGroup` is missing a non-empty `options` array |
+| `C21` | Registry | A registry/learned widget is missing a required prop (a non-optional prop with no default) — codegen would emit an incomplete constructor |
 | `W-leading` | Warning | `appBar.leading` is set — codegen silently strips it |
+
+> **Layer A is sound but not complete.** These codes are exactly the structural classes decidable from
+> the AppState. They do **not** prove the Dart compiles — a registry widget can still name a prop the
+> real Flutter constructor doesn't accept, or pass a wrong-typed value, and pass Layer A. Layer B
+> (`dart analyze`) is what closes that remaining gap; keep it in mind when reading "verified".
 
 ---
 
@@ -256,6 +267,44 @@ The registry (`registry.json`) extends this with custom widgets. New widgets dis
 
 ---
 
+## Extending the widget set
+
+Widgets are described declaratively, in **one place**. Both the code generator and the validator
+read the same `WidgetDescriptor` (via `descriptorFor()`), so adding a widget cannot desync the two
+layers — there is no codegen `switch` case or validator branch to keep in lockstep.
+
+A registry `WidgetDefinition` (in `registry.json`, or learned at runtime) declares:
+
+```typescript
+{
+  name: 'rating',            // the AppState widget type
+  dartWidget: 'RatingBar',   // the Flutter class (must be on the C11 known-safe allowlist)
+  category: 'input',
+  props:   [{ name, dartParam, type, optional, defaultValue? }],   // scalar props
+  slots:   [{ name, dartParam, kind: 'single' | 'list' }],         // child composition
+  events:  [{ name, dartParam }],                                  // Action callbacks (onTap, …)
+  stateBinding?: { valueProp, onChangedProp, stateType }           // two-way binding
+}
+```
+
+`descriptorFromRegistry()` lifts it into a descriptor; from there the **declarative template renderer**
+emits the Dart (scalar props + composition slots + `{{binding}}` interpolation in string props +
+Action events), and the validator picks up child recursion, binding/`boundTo` types, and the C21
+required-prop check — automatically. The 17 built-in widgets are the irreducible cases that still
+need a hand-written imperative emitter (button-style merging, flex auto-fix, form validators); a
+descriptor still describes their structure so they validate through the same path.
+
+**Runtime learning.** When the Clarifier flags a widget the registry doesn't know, the
+`WidgetExtenderAgent` synthesizes a definition and runs it through `runLearningGate` — a static audit
+(`C7`/`C11`) plus a probe app verified by Layer A (and Layer B when available) — before it is staged
+and usable. A definition that fails the gate is rejected, not used.
+
+> Caveat: a learned definition is only as sound as the gate. Today the probe runs Layer A, which
+> cannot check the prop names/types against the real Flutter constructor — so the gate's full
+> soundness depends on Layer B being live.
+
+---
+
 ## Agent Architecture
 
 | Agent | Model | Purpose |
@@ -290,12 +339,17 @@ cd backend
 npm test
 ```
 
-159 tests across 9 suites — every codegen change is also checked end-to-end with a real
+252 tests across 14 suite files — every codegen change is also checked end-to-end with a real
 `flutter analyze` during development:
 
 | Suite | Coverage |
 |-------|----------|
-| `static-validator.test.ts` | All C-codes (C1–C20) + the codegen↔validator lockstep invariant |
+| `static-validator.test.ts` | All C-codes (C1–C21) + the codegen↔validator lockstep invariant |
+| `descriptor-agreement.test.ts` | The universal property test: *LLM vocabulary == descriptor set == codegen-renderable == validator-accepted*, per widget |
+| `widget-descriptors.test.ts` | Widget descriptors reproduce the binding/boundTo tables; registry lift |
+| `action-descriptors.test.ts` | Action descriptors vs the schema enum, `INDEX_REQUIRED`, and the handler oracle |
+| `codegen-slots.test.ts` | Declarative composition slots, `{{binding}}` interpolation, and events |
+| `learning-gate.test.ts` | Runtime widget-learning gate (static audit + probe) |
 | `golden.test.ts` | Regression fixtures pinning compile-correctness (string escaping, single `style:`, computed bindings, forms, tabs, …) |
 | `severity.test.ts` | Severity-weighted best-candidate scoring |
 | `phase5.test.ts` | Planner P-rules, composePlan, customCode codegen |
@@ -313,7 +367,7 @@ npm test
 | Frontend | React 18 + Vite + TypeScript (pipeline-spine Activity view, DartPad preview, KO/EN i18n) |
 | Backend | Node.js 20 + Express + TypeScript |
 | AI | OpenAI GPT-4o / GPT-4o-mini (structured function calling) |
-| Validation | Zod (schema) + StaticValidator (semantic, C1–C20) + optional `dart analyze` (Layer B) |
+| Validation | Zod (schema) + StaticValidator (semantic, C1–C21) + optional `dart analyze` (Layer B) |
 | Code gen | Deterministic TypeScript generator → `main.dart` |
 | Streaming | Server-Sent Events (live `PipelineEvent` stream) |
 | Preview | DartPad embed (iframe) |
@@ -332,14 +386,15 @@ FlowCraft/
 │   │   └── services/
 │   │       ├── agents/          # clarifier, widget-extender, structure, design, planner,
 │   │       │                    #   repair, critic, closed-loop-orchestrator, pipeline-labels
-│   │       ├── codegen-shared/  # shared manifests: binding-props, nav-resolve, expr,
+│   │       ├── codegen-shared/  # single-source descriptors + manifests: widget-descriptors,
+│       │       │                    #   action-descriptors, binding-props, nav-resolve, expr,
 │   │       │                    #   action-naming, color-table, icons, flex-rules
 │   │       ├── verification/    # StaticValidator, CompositeVerifier, VerificationCache,
 │   │       │                    #   RemoteAnalyzer, severity, loop-telemetry, knowledge/
-│   │       ├── widget-registry/ # registry manager + registry.json
+│   │       ├── widget-registry/ # registry manager + registry.json + learning-gate
 │   │       ├── change-explainer.ts   # localized changelog
 │   │       └── pipeline-events.ts    # shared PipelineEvent contract
-│   └── src/__tests__/           # 9 test suites
+│   └── src/__tests__/           # 14 test suites
 ├── frontend/                    # React UI
 │   └── src/
 │       ├── components/          # PipelineSpine (Activity), StageNode/Card, DeviceFrame, …

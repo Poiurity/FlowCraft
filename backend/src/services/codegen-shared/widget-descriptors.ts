@@ -14,10 +14,10 @@
 // (a declarative `template` for simple widgets, or `imperative` pointing at a
 // hand-written emitter for the irreducibly-complex ones like button/listView).
 //
-// This module is purely ADDITIVE: nothing on the live path imports it yet. The
-// lockstep tests (widget-descriptors.test.ts) pin these descriptors against the
-// existing side-tables, proving they are a faithful superset BEFORE E1 routes the
-// validator and codegen through them and deletes the redundant tables.
+// This module is the LIVE dispatch oracle: static-validator (C5/binding/C15) and
+// code-generator (renderNode) both call descriptorFor(). The lockstep tests
+// (widget-descriptors.test.ts) pin these descriptors against the remaining
+// side-tables so the two layers cannot drift about a widget.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { StateVarType } from './binding-props.js';
@@ -73,7 +73,7 @@ function binding(
 const NO_SLOTS: readonly SlotDef[] = [];
 const SINGLE = (name: string): SlotDef[] => [{ name, kind: 'single' }];
 
-// ── The 18 hardcoded widgets, described declaratively ────────────────────────
+// ── The 17 hardcoded widgets, described declaratively ────────────────────────
 // `emit: 'imperative'` records that code-generator still owns the lowering (style
 // merging, flex-fix, item iteration, validator chains). The descriptor still
 // fully describes the widget's STRUCTURE so the validator can be generic.
