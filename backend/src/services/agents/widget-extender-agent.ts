@@ -1,6 +1,7 @@
 import { BaseAgent } from './base-agent';
 import { widgetRegistry } from '../widget-registry/registry-manager';
 import type { WidgetDefinition } from '../widget-registry/types';
+import { runLearningGate } from '../widget-registry/learning-gate';
 
 const EXTENDER_PROMPT = `You are FlowCraft's Widget Extender Agent. Your job is to create a declarative widget definition JSON for a Flutter widget that doesn't exist in the system yet.
 
@@ -79,6 +80,14 @@ export class WidgetExtenderAgent extends BaseAgent {
       console.log(`[WidgetExtender] Generating definition for: ${widgetName}`);
       try {
         const definition = await this.generateDefinition(widgetName);
+        // Learning gate (E3): a learned def must pass the static audit (C7/C11)
+        // AND verify in a minimal probe app before it can be staged/used. Without
+        // this a malformed or unsupported def would ship unverified.
+        const gate = await runLearningGate(definition);
+        if (!gate.ok) {
+          console.warn(`[WidgetExtender] rejected '${widgetName}' — learning gate: ${gate.problems.join('; ')}`);
+          continue;
+        }
         widgetRegistry.stageDefinition(definition);
         added.push(widgetName);
       } catch (err: any) {
