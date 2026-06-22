@@ -195,6 +195,23 @@ export interface DescriptorLookup {
   getDefinition(type: string): WidgetDefinition | null;
 }
 
+export interface DescriptorSource extends DescriptorLookup {
+  values(): IterableIterator<WidgetDefinition>;
+}
+
+/**
+ * The complete set of widget type names the system can render = hardcoded
+ * descriptors + every registry def in the snapshot. This is the SINGLE source the
+ * LLM's allowed-widget vocabulary should equal (E4): if a type is here it has a
+ * descriptor, so codegen can dispatch it and the validator won't fire C5. The
+ * universal agreement test pins getAllWidgetNames() to this set.
+ */
+export function allRenderableTypes(snapshot: DescriptorSource): string[] {
+  const names = new Set<string>(Object.keys(HARDCODED_DESCRIPTORS));
+  for (const def of snapshot.values()) names.add(def.name);
+  return [...names].sort();
+}
+
 /**
  * Unified descriptor lookup: hardcoded table first, then a descriptor lifted from
  * the registry snapshot. Returns null for genuinely unknown types (→ C5).
