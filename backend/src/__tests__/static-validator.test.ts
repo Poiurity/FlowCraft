@@ -749,3 +749,58 @@ describe('happy path', () => {
     assert.equal(result.ok, true, `Unexpected errors: ${result.errors.map(e => `${e.code}: ${e.message}`).join('; ')}`);
   });
 });
+
+// ── C21 — registry widget missing a required prop (E1 soundness hole) ─────────
+
+function makeWidgetCtx(def: WidgetDefinition): VerifyContext {
+  const base = widgetRegistry.cloneDefinitions();
+  const extra = new Map<string, WidgetDefinition>([[def.name, def]]);
+  const snap: RegistrySnapshot = {
+    values(): IterableIterator<WidgetDefinition> {
+      return (function* () { yield* base.values(); yield* extra.values(); })();
+    },
+    hasWidget(type: string): boolean { return type === def.name || base.hasWidget(type); },
+    getDefinition(type: string): WidgetDefinition | null { return extra.get(type) ?? base.getDefinition(type); },
+    hardcodedWidgets: base.hardcodedWidgets,
+    registryVersion: base.registryVersion + '-' + def.name,
+  };
+  return { registryVersion: snap.registryVersion, registrySnapshot: snap, source: 'import', requestId: 'test-c21', attempt: 0 };
+}
+
+describe('C21', () => {
+  // A registry avatar whose required `url` (positional, no default) must be present.
+  const avatar: WidgetDefinition = {
+    name: 'avatar', dartWidget: 'CircleAvatar', category: 'display',
+    props: [
+      { name: 'url', dartParam: '', type: 'string', optional: false },
+      { name: 'radius', dartParam: 'radius', type: 'number', optional: true },
+    ],
+  };
+
+  test('fires when a required registry prop with no default is missing', async () => {
+    const state = validBase();
+    state.screens[0].body = { type: 'avatar', props: { radius: 24 } };
+    const result = await validator.verify(state, '', makeWidgetCtx(avatar));
+    const c21 = result.errors.filter(e => e.code === 'C21');
+    assert.equal(c21.length, 1, `expected one C21, got ${result.errors.map(e => e.code).join(',')}`);
+    assert.ok(c21[0].message.includes('url'));
+  });
+
+  test('no error when the required prop is present', async () => {
+    const state = validBase();
+    state.screens[0].body = { type: 'avatar', props: { url: 'https://x/y.png' } };
+    const result = await validator.verify(state, '', makeWidgetCtx(avatar));
+    assert.equal(result.errors.filter(e => e.code === 'C21').length, 0);
+  });
+
+  test('no error when a required prop carries a defaultValue (codegen fills it)', async () => {
+    const withDefault: WidgetDefinition = {
+      name: 'avatar2', dartWidget: 'CircleAvatar', category: 'display',
+      props: [{ name: 'url', dartParam: '', type: 'string', optional: false, defaultValue: 'https://x/d.png' }],
+    };
+    const state = validBase();
+    state.screens[0].body = { type: 'avatar2', props: {} };
+    const result = await validator.verify(state, '', makeWidgetCtx(withDefault));
+    assert.equal(result.errors.filter(e => e.code === 'C21').length, 0);
+  });
+});

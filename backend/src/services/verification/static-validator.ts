@@ -11,7 +11,8 @@ import { colorIsPlausible } from '../codegen-shared/color-table';
 import { KNOWN_ICONS } from '../codegen-shared/known-icons';
 import { nearestKnown } from '../codegen-shared/nearest';
 import { expandedIsValid } from '../codegen-shared/flex-rules';
-import { bindingPropsFor, HARDCODED_BIND_TYPES, isIncrementable, isClearable } from '../codegen-shared/binding-props';
+import { isIncrementable, isClearable } from '../codegen-shared/binding-props';
+import { descriptorFor, type BindingDef } from '../codegen-shared/widget-descriptors';
 import { resolveNavRoute, buildScreenIdToRoute, NAV_UNRESOLVED } from '../codegen-shared/nav-resolve';
 import { resolveComputed, resolveVisibleWhen } from '../codegen-shared/expr';
 import {
@@ -231,12 +232,12 @@ export class StaticValidator implements Verifier {
       return;
     }
 
-    // C5 — unknown widget type
+    // C5 — unknown widget type. The descriptor is the single renderability oracle:
+    // non-null iff the type is a hardcoded widget OR present in the registry snapshot.
     const { registrySnapshot: snap } = ctx;
-    const isRenderable = (t: string) =>
-      HARDCODED_NODE_TYPES.has(t) || snap.getDefinition(t) !== null;
+    const descriptor = descriptorFor(node.type, snap);
 
-    if (!isRenderable(node.type)) {
+    if (!descriptor) {
       const allKnown = [
         ...HARDCODED_NODE_TYPES,
         ...Array.from(snap.values()).map(d => d.name),
@@ -265,6 +266,10 @@ export class StaticValidator implements Verifier {
         this.checkC7(def, loc, emit);
         // C8 — prop-value plausibility for registry widgets
         this.checkC8Registry(def, node, loc, emit);
+        // C21 — required registry prop missing (the verified soundness hole:
+        // PropDefinition.optional was never enforced, so a non-optional prop with
+        // no default could be omitted and codegen would emit a Dart compile error).
+        this.checkRequiredProps(def, node, loc, emit);
       }
     }
 
@@ -292,14 +297,15 @@ export class StaticValidator implements Verifier {
       }
     }
 
-    // Validate bindings on this node. Resolve the expected boundTo type from the
-    // hardcoded table or the registry widget's stateBinding (C15).
-    let boundExpectedTypes: string[] | undefined = HARDCODED_BIND_TYPES[node.type];
-    if (!boundExpectedTypes && !HARDCODED_NODE_TYPES.has(node.type)) {
-      const bDef = snap.getDefinition(node.type);
-      if (bDef?.stateBinding?.stateType) boundExpectedTypes = [bDef.stateBinding.stateType];
-    }
-    this.validateBindings(node, frame, loc, emit, boundExpectedTypes);
+    // Validate bindings on this node. The descriptor (E0) is the single source
+    // of truth for both which props carry bindings AND the boundTo types this
+    // widget accepts (C15) — unifying the former binding-props.ts + registry
+    // stateBinding lookups. The lockstep test pins it equal to the old tables.
+    const boundExpectedTypes =
+      descriptor.binding.boundTypes.length > 0
+        ? [...descriptor.binding.boundTypes]
+        : undefined;
+    this.validateBindings(node, frame, loc, emit, descriptor.binding, boundExpectedTypes);
 
     // Determine child frame (item scope)
     let childFrame = frame;
@@ -368,20 +374,24 @@ export class StaticValidator implements Verifier {
     frame: Frame,
     loc: SourceLocation,
     emit: (e: ValidationError) => void,
+    bindSpec?: BindingDef,
     boundExpectedTypes?: string[],
   ): void {
     const p = node.props ?? {};
 
-    // Binding cascade (§6.0.4). The bindable-prop set is driven by the shared
-    // manifest so the validator inspects exactly the props codegen interpolates
-    // (notably `content` for Text) and the two layers cannot drift.
-    const bindSpec = bindingPropsFor(node.type);
-    for (const key of bindSpec.textBindingProps) {
+    // Binding cascade (§6.0.4). The bindable-prop set comes from the widget
+    // descriptor so the validator inspects exactly the props codegen interpolates
+    // (notably `content` for Text) and the two layers cannot drift. Falls back to
+    // the legacy default for any node without a descriptor (defensive — C5 already
+    // fired for genuinely unknown types before we reach here).
+    const textProps = bindSpec?.textProps ?? ['text', 'label'];
+    const varRefProps = bindSpec?.varRefProps ?? ['boundTo'];
+    for (const key of textProps) {
       if (typeof p[key] === 'string') {
         this.checkTextBinding(p[key], frame, loc, emit);
       }
     }
-    for (const key of bindSpec.varRefProps) {
+    for (const key of varRefProps) {
       if (typeof p[key] === 'string') {
         this.checkVarRef(p[key], key, frame, loc, emit);
         // C15 — boundTo state-var type must match the widget's expected bind type
@@ -797,6 +807,30 @@ export class StaticValidator implements Verifier {
       if ((propDef.type === 'number') && typeof val !== 'number') {
         emit(warn('C8', `Prop '${propDef.name}' expects a number, got ${typeof val}`,
           'static', { propName: propDef.name, propValue: val, expectedType: 'number', problem: 'wrongType' },
+          loc));
+      }
+    }
+  }
+
+  private checkRequiredProps(
+    def: import('../widget-registry/types.js').WidgetDefinition,
+    node: WidgetNode,
+    loc: SourceLocation,
+    emit: (e: ValidationError) => void,
+  ): void {
+    // A non-optional prop with no defaultValue MUST be present: codegen lowers a
+    // missing-and-undefaulted prop by skipping it (renderFromDefinition: `value ??
+    // defaultValue; if undefined continue`), which for a positional arg (dartParam
+    // '') drops a required constructor argument → Dart compile error.
+    for (const propDef of def.props ?? []) {
+      if (propDef.optional) continue;
+      if (propDef.defaultValue !== undefined) continue; // codegen fills the default
+      const val = node.props?.[propDef.name];
+      if (val === undefined || val === null) {
+        emit(err('C21', `Registry widget '${def.name}' is missing required prop '${propDef.name}' (${propDef.type}) — codegen would omit a required '${def.dartWidget}' argument`,
+          'static',
+          { defName: def.name, dartWidget: def.dartWidget, propName: propDef.name,
+            propType: propDef.type, problem: 'requiredPropMissing' },
           loc));
       }
     }
