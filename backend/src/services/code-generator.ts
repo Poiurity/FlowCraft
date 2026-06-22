@@ -8,6 +8,7 @@ import { TEXT_CONTENT_PROP } from './codegen-shared/binding-props.js';
 import { resolveNavRoute, buildScreenIdToRoute } from './codegen-shared/nav-resolve.js';
 import { collectScreenActions } from './codegen-shared/action-naming.js';
 import { resolveComputed, resolveVisibleWhen } from './codegen-shared/expr.js';
+import { descriptorFor, type DescriptorLookup } from './codegen-shared/widget-descriptors.js';
 
 /**
  * Deterministic Flutter code generator.
@@ -563,7 +564,36 @@ export class CodeGenerator {
   private renderNode(node: WidgetNode, state: AppState, indent: number): string {
     const pad = ' '.repeat(indent);
 
-    switch (node.type) {
+    // customCode is the Phase 5 escape hatch — it has no descriptor.
+    if (node.type === 'customCode') return this.wCustomCode(node, indent);
+
+    // The descriptor (E0) is the single dispatch oracle, shared with the
+    // validator: it decides whether a node renders via a hand-written imperative
+    // emitter, the generic declarative renderer, or not at all. Keeping the
+    // routing decision in one place is what stops codegen and validator from
+    // disagreeing about which path a widget takes.
+    const snap: DescriptorLookup = this.registry ?? widgetRegistry;
+    const descriptor = descriptorFor(node.type, snap);
+    if (!descriptor) {
+      // Unknown type — the validator already fired C5; emit a harmless placeholder.
+      return `${pad}const SizedBox.shrink()`;
+    }
+
+    if (descriptor.emit === 'template') {
+      const def = snap.getDefinition(node.type);
+      if (def) return this.renderFromDefinition(def, node, indent);
+      return `${pad}const SizedBox.shrink()`;
+    }
+
+    return this.emitImperative(node.type, node, state, indent);
+  }
+
+  // Imperative emitter table — the hand-written lowerings the declarative format
+  // cannot yet express (style merging, flex-fix, item iteration, validator chains).
+  // Reached only for descriptors with emit:'imperative', so every node.type here
+  // is guaranteed to be one of the 17 hardcoded widgets.
+  private emitImperative(type: string, node: WidgetNode, state: AppState, indent: number): string {
+    switch (type) {
       case 'text': return this.wText(node, indent);
       case 'button': return this.wButton(node, indent);
       case 'column': return this.wFlex('Column', node, state, indent);
@@ -581,14 +611,7 @@ export class CodeGenerator {
       case 'switch': return this.wSwitch(node, indent);
       case 'dropdown': return this.wDropdown(node, indent);
       case 'radioGroup': return this.wRadioGroup(node, indent);
-      case 'customCode': return this.wCustomCode(node, indent);
-      default: {
-        const def = this.registry
-          ? this.registry.getDefinition(node.type)
-          : widgetRegistry.getDefinition(node.type);
-        if (def) return this.renderFromDefinition(def, node, indent);
-        return `${pad}const SizedBox.shrink()`;
-      }
+      default: return `${' '.repeat(indent)}const SizedBox.shrink()`;
     }
   }
 
