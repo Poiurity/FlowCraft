@@ -103,3 +103,45 @@ describe('validator: slot children are walked (C1 fires inside a slot)', () => {
     assert.ok(result.errors.some(e => e.code === 'C1'), 'validator must recurse into slot children');
   });
 });
+
+// E2.2 — {{binding}} interpolation in declarative template string props.
+
+const labelDef: WidgetDefinition = {
+  name: 'tip', dartWidget: 'Tooltip', category: 'display',
+  props: [{ name: 'message', dartParam: 'message', type: 'string', optional: false }],
+  slots: [{ name: 'child', dartParam: 'child', kind: 'single' }],
+};
+
+describe('codegen: template string props interpolate {{bindings}}', () => {
+  test('registry string prop lowers {{count}} to ${_count}, not a literal', () => {
+    const snap = snapWith(labelDef);
+    const code = new CodeGenerator().generate(appWith({
+      type: 'tip', props: { message: 'You have {{count}}', child: { type: 'text', props: { content: 'x' } } },
+    }, [{ name: 'count', type: 'int', initialValue: 0 }]), snap);
+    assert.ok(code.includes('You have ${_count}'), 'must interpolate the binding');
+    assert.ok(!code.includes('{{count}}'), 'must not emit a literal {{...}}');
+  });
+});
+
+describe('validator: template string-prop bindings are checked (compile guarantee)', () => {
+  const validator = new StaticValidator();
+  function ctx(def: WidgetDefinition): VerifyContext {
+    const snap = snapWith(def);
+    return { registryVersion: snap.registryVersion, registrySnapshot: snap, source: 'live', requestId: 'tb', attempt: 0 };
+  }
+  test('undeclared {{missing}} in a registry string prop fires C1', async () => {
+    const state = appWith({
+      type: 'tip', props: { message: '{{missing}}', child: { type: 'text', props: { content: 'x' } } },
+    });
+    const result = await validator.verify(state, '', ctx(labelDef));
+    assert.ok(result.errors.some(e => e.code === 'C1'),
+      `validator must check string-prop bindings, got ${result.errors.map(e => e.code).join(',')}`);
+  });
+  test('declared var in a registry string prop is clean', async () => {
+    const state = appWith({
+      type: 'tip', props: { message: '{{count}}', child: { type: 'text', props: { content: 'x' } } },
+    }, [{ name: 'count', type: 'int', initialValue: 0 }]);
+    const result = await validator.verify(state, '', ctx(labelDef));
+    assert.equal(result.errors.filter(e => e.code === 'C1').length, 0);
+  });
+});

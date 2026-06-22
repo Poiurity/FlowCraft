@@ -173,6 +173,12 @@ export function descriptorFromRegistry(def: WidgetDefinition): WidgetDescriptor 
   // E2: registry defs may now declare composition slots; lift them so both the
   // validator (child recursion) and codegen (child emission) see the same shape.
   const slots: SlotDef[] = (def.slots ?? []).map(s => ({ name: s.name, kind: s.kind }));
+  // E2.2: the template renderer interpolates {{bindings}} in string props, so the
+  // validator MUST check those same props for undeclared refs — otherwise a
+  // {{missing}} would lower to an undeclared Dart var. Every string prop is a
+  // text-binding site; keeping this list equal to what codegen interpolates is
+  // what preserves the compile guarantee for registry widgets.
+  const stringProps = def.props.filter(p => p.type === 'string').map(p => p.name);
   return {
     name: def.name,
     kind: 'registry',
@@ -180,7 +186,7 @@ export function descriptorFromRegistry(def: WidgetDefinition): WidgetDescriptor 
     dartWidget: def.dartWidget,
     emit: 'template',
     slots,
-    binding: binding(DEFAULT_TEXT, boundTypes),
+    binding: binding([...DEFAULT_TEXT, ...stringProps], boundTypes),
     events: [],
   };
 }

@@ -685,7 +685,7 @@ export class CodeGenerator {
     switch (type) {
       case 'number': return String(value);
       case 'size': return `r(${value})`;
-      case 'string': return `'${this.esc(String(value))}'`;
+      case 'string': return this.interpolateString(String(value));
       case 'bool': return String(value);
       case 'color': return this.color(String(value));
       case 'icon': return this.icon(String(value));
@@ -723,6 +723,39 @@ export class CodeGenerator {
     return lines.join('\n');
   }
 
+  // ── Shared binding interpolation ──
+
+  /**
+   * Lower a possibly-{{binding}} string into a Dart string literal (incl. quotes).
+   * Shared by wText AND the declarative template renderer (convertPropValue) so a
+   * registry widget's string prop interpolates bindings identically — one lowering,
+   * no drift. Literal segments are esc()'d (apostrophe / backslash / $) so bound
+   * text can't terminate or mis-interpolate the generated Dart string.
+   */
+  private interpolateString(content: string): string {
+    if (!(content.includes('{{') && content.includes('}}'))) {
+      return `'${this.esc(content)}'`;
+    }
+    const re = /\{\{(.+?)\}\}/g;
+    let out = '';
+    let last = 0;
+    let m: RegExpExecArray | null;
+    const lookup = (n: string) => this.currentScreenVars.find(v => v.name === n)?.type;
+    while ((m = re.exec(content)) !== null) {
+      out += this.esc(content.slice(last, m.index));
+      const trimmed = m[1].trim();
+      if (trimmed === 'item') out += `\${item}`;
+      else if (trimmed.startsWith('item.')) out += `\${item['${trimmed.slice(5)}']}`;
+      else {
+        const computed = resolveComputed(trimmed, lookup);
+        out += computed ? `\${${computed.dart}}` : `\${_${trimmed}}`;
+      }
+      last = m.index + m[0].length;
+    }
+    out += this.esc(content.slice(last));
+    return `'${out}'`;
+  }
+
   // ── Hardcoded widgets (complex logic) ──
 
   private wText(n: WidgetNode, ind: number): string {
@@ -730,35 +763,8 @@ export class CodeGenerator {
     const p = n.props;
     const content = String(p[TEXT_CONTENT_PROP] ?? '');
 
-    // Data binding: {{variable}} or {{item.field}}
-    const isBinding = content.includes('{{') && content.includes('}}');
-    let contentExpr: string;
-    if (isBinding) {
-      // Escape the LITERAL segments (apostrophe / backslash / $) exactly like a
-      // plain string, and inject ${...} only for the binding segments. Without
-      // this, an apostrophe or '$' in bound text terminates / mis-interpolates
-      // the generated Dart string literal.
-      const re = /\{\{(.+?)\}\}/g;
-      let out = '';
-      let last = 0;
-      let m: RegExpExecArray | null;
-      const lookup = (n: string) => this.currentScreenVars.find(v => v.name === n)?.type;
-      while ((m = re.exec(content)) !== null) {
-        out += this.esc(content.slice(last, m.index));
-        const trimmed = m[1].trim();
-        if (trimmed === 'item') out += `\${item}`;
-        else if (trimmed.startsWith('item.')) out += `\${item['${trimmed.slice(5)}']}`;
-        else {
-          const computed = resolveComputed(trimmed, lookup);
-          out += computed ? `\${${computed.dart}}` : `\${_${trimmed}}`;
-        }
-        last = m.index + m[0].length;
-      }
-      out += this.esc(content.slice(last));
-      contentExpr = `'${out}'`;
-    } else {
-      contentExpr = `'${this.esc(content)}'`;
-    }
+    // Data binding: {{variable}} / {{item.field}} (shared with template props).
+    const contentExpr = this.interpolateString(content);
 
     const parts: string[] = [contentExpr];
 
