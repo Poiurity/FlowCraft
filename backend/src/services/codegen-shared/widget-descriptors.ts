@@ -187,7 +187,7 @@ export function descriptorFromRegistry(def: WidgetDefinition): WidgetDescriptor 
     emit: 'template',
     slots,
     binding: binding([...DEFAULT_TEXT, ...stringProps], boundTypes),
-    events: [],
+    events: (def.events ?? []).map(e => e.name),
   };
 }
 

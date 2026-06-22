@@ -145,3 +145,42 @@ describe('validator: template string-prop bindings are checked (compile guarante
     assert.equal(result.errors.filter(e => e.code === 'C1').length, 0);
   });
 });
+
+// E2.3 — events: declarative widgets fire Actions via a recognized action key.
+
+const iconButtonDef: WidgetDefinition = {
+  name: 'iconButton', dartWidget: 'IconButton', category: 'input',
+  props: [],
+  slots: [{ name: 'icon', dartParam: 'icon', kind: 'single' }],
+  events: [{ name: 'action', dartParam: 'onPressed' }],
+};
+
+describe('codegen: template events lower to a Dart callback', () => {
+  test('IconButton emits onPressed tear-off and the handler is generated', () => {
+    const snap = snapWith(iconButtonDef);
+    const code = new CodeGenerator().generate(appWith({
+      type: 'iconButton',
+      props: { action: { type: 'increment', fieldName: 'count' }, icon: { type: 'icon', props: { name: 'add' } } },
+    }, [{ name: 'count', type: 'int', initialValue: 0 }]), snap);
+    assert.ok(/IconButton\(/.test(code), 'emits IconButton');
+    assert.ok(/onPressed:\s*_incrementCount/.test(code), 'wires the action tear-off');
+    assert.ok(code.includes('void _incrementCount()'), 'the handler method is generated');
+    assert.ok(/icon:\s*Icon\(/.test(code), 'composes the icon slot');
+  });
+});
+
+describe('validator: a malformed event def fires C7', () => {
+  const validator = new StaticValidator();
+  test('event prop name outside the recognized action keys is rejected', async () => {
+    const badDef: WidgetDefinition = {
+      name: 'badbtn', dartWidget: 'IconButton', category: 'input',
+      props: [], events: [{ name: 'whenClicked', dartParam: 'onPressed' }],
+    };
+    const snap = snapWith(badDef);
+    const ctx: VerifyContext = { registryVersion: snap.registryVersion, registrySnapshot: snap, source: 'live', requestId: 'c7', attempt: 0 };
+    const state = appWith({ type: 'badbtn', props: { whenClicked: { type: 'pop' } } });
+    const result = await validator.verify(state, '', ctx);
+    assert.ok(result.errors.some(e => e.code === 'C7'),
+      `expected C7 for unrecognized event key, got ${result.errors.map(e => e.code).join(',')}`);
+  });
+});

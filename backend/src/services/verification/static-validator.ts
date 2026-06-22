@@ -779,6 +779,15 @@ export class StaticValidator implements Verifier {
       if (!def.stateBinding.valueProp) problems.push('stateBinding.valueProp missing');
       if (!def.stateBinding.onChangedProp) problems.push('stateBinding.onChangedProp missing');
     }
+    // E2.3 — an event prop must use a key the shared action collector harvests, so
+    // the codegen-emitted handler matches the one the validator declares (C3b).
+    const ACTION_KEYS = new Set(['action', 'onTap', 'onSubmit', 'onToggle', 'onDismissed']);
+    for (const ev of def.events ?? []) {
+      if (!ev.dartParam) problems.push(`event '${ev.name}' has empty dartParam`);
+      if (!ACTION_KEYS.has(ev.name)) {
+        problems.push(`event prop '${ev.name}' is not a recognized action key (action|onTap|onSubmit|onToggle|onDismissed)`);
+      }
+    }
     for (const p of problems) {
       emit(err('C7', `Registry definition '${def.name}': ${p}`,
         'static', { defName: def.name, problem: p }, loc));

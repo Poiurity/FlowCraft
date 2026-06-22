@@ -670,6 +670,16 @@ export class CodeGenerator {
       }
     }
 
+    // E2.3 — events: lower an Action under a recognized prop key into the widget's
+    // Dart callback. actionExpression yields a tear-off / closure identical to the
+    // button path; collectScreenActions already harvested it so the handler exists.
+    for (const ev of def.events ?? []) {
+      const action = node.props?.[ev.name];
+      if (action && typeof action === 'object') {
+        parts.push(`${ev.dartParam}: ${this.actionExpression(action, indent + 2)}`);
+      }
+    }
+
     if (parts.length === 0) {
       return `${pad}${def.dartWidget}()`;
     }

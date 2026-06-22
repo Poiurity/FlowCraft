@@ -24,6 +24,17 @@ export interface SlotDefinition {
   kind: 'single' | 'list';
 }
 
+/**
+ * An interaction slot — what lets a declarative widget fire an Action. The Action
+ * lives under `node.props[name]`, where `name` MUST be one of the action keys the
+ * shared collector already harvests (action|onTap|onSubmit|onToggle|onDismissed),
+ * so the handler the codegen emits is the same one the validator expects (C3b).
+ */
+export interface EventDefinition {
+  name: string;       // node prop key carrying the Action (a recognized action key)
+  dartParam: string;  // Dart callback parameter, e.g. 'onPressed' / 'onTap'
+}
+
 export interface WidgetDefinition {
   name: string;
   dartWidget: string;
@@ -31,4 +42,5 @@ export interface WidgetDefinition {
   props: PropDefinition[];
   stateBinding?: StateBindingDefinition;
   slots?: SlotDefinition[];
+  events?: EventDefinition[];
 }

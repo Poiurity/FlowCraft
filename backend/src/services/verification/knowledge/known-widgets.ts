@@ -15,4 +15,6 @@ export const KNOWN_FLUTTER_WIDGETS: ReadonlySet<string> = new Set([
   'CircularProgressIndicator', 'LinearProgressIndicator', 'Spacer', 'Slider',
   // vetted headroom (real Flutter widgets, safe to register later):
   'Image.asset', 'Chip', 'Tooltip', 'Badge', 'CircleAvatar', 'SelectableText', 'Wrap',
+  // interactive headroom (take a callback param, enabling declarative events):
+  'IconButton', 'ElevatedButton', 'TextButton', 'OutlinedButton', 'InkWell', 'GestureDetector',
 ]);
