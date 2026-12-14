@@ -36,6 +36,7 @@ export function DartPadEmbed({ code }: DartPadEmbedProps) {
 
   useEffect(() => {
     pendingCodeRef.current = code;
+    if (!code) setReady(false);
   }, [code]);
 
   const handleOpenDartPad = () => {
@@ -65,23 +66,24 @@ export function DartPadEmbed({ code }: DartPadEmbedProps) {
       </div>
 
       <div className="flex-1 relative">
-        {!code && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 z-10">
+        {!code ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface-1">
             <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center">
               <MonitorSmartphone className="w-6 h-6 text-primary/50" />
             </div>
             <p className="text-white/25 text-sm">앱을 생성하면 미리보기가 표시됩니다</p>
           </div>
+        ) : (
+          <iframe
+            ref={iframeRef}
+            src={dartPadUrl}
+            onLoad={handleIframeLoad}
+            className="w-full h-full border-0"
+            allow="clipboard-write"
+            sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+            title="DartPad 미리보기"
+          />
         )}
-        <iframe
-          ref={iframeRef}
-          src={dartPadUrl}
-          onLoad={handleIframeLoad}
-          className="w-full h-full border-0"
-          allow="clipboard-write"
-          sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
-          title="DartPad 미리보기"
-        />
       </div>
     </div>
   );
